@@ -1,0 +1,24 @@
+[
+  { "question": "平台上有哪些关于抽象画的内容？", "expect": ["video:56"] },
+  { "question": "宿舍生活那类视频平台上有吗？", "expect": ["video:57"] },
+  { "question": "有没有被毛绒玩具猫治愈的那种日常视频？", "expect": ["video:58"] },
+  { "question": "有个说大风不穿秋裤的视频，讲了什么？", "expect": ["video:59"] },
+  { "question": "「爱她就给她最好的」这个视频是什么内容？", "expect": ["video:60"] },
+  { "question": "本世纪最伟大的前奏是哪个视频？", "expect": ["video:61"] },
+  { "question": "紫色小葡萄好可怜，那是什么视频？", "expect": ["video:62"] },
+
+  { "question": "短视频标题怎么写才有点击率？", "expect": ["doc:doc_title_01"] },
+  { "question": "剪辑的节奏应该怎么控制？", "expect": ["doc:doc_edit_01"] },
+  { "question": "视频刚发出去那几个小时，应该怎么运营？", "expect": ["doc:doc_publish_01"] },
+  { "question": "什么样的内容容易被平台审核拒掉？", "expect": ["doc:doc_review_01"] },
+  { "question": "选题一般从哪里找？", "expect": ["doc:doc_topic_01"] },
+
+  { "question": "红烧肉怎么做才好吃？", "expect": [] },
+  { "question": "帮我写一个 Python 快速排序", "expect": [] },
+  { "question": "今天北京的天气怎么样？", "expect": [] },
+  { "question": "怎么修改头像和昵称？", "expect": [] },
+  { "question": "如何开通直播带货权限？", "expect": [] },
+  { "question": "iPhone 17 值得买吗？", "expect": [] },
+  { "question": "猫咪为什么半夜总跑酷？", "expect": [] },
+  { "question": "怎样提高英语口语？", "expect": [] }
+]

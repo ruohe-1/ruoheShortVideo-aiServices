@@ -1,0 +1,13 @@
+# 依赖与构建产物
+frontend/node_modules/
+frontend/dist/
+backend/target/
+**/__pycache__/
+**/.venv/
+
+videos/
+ai-services/data/
+*.log
+
+.env
+**/.env
