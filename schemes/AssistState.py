@@ -1,6 +1,7 @@
 from typing import TypedDict, List, Dict, Optional
 from pydantic import Field
 
+# langgraph 全局状态字典
 class assistState(TypedDict, total=False):
     #因为并非所有节点都需要往 state 里塞每个字段，不用每次都传全量也不会报类型校验问题（TypedDict 在运行时更多是“约定”，LangGraph 也能接受
     # 前置模块产出 】多模态预处理(抽帧+0CR+语音转字幕) >得到“视频核心文本”
@@ -35,3 +36,6 @@ class assistState(TypedDict, total=False):
     max_retries: int # 最大重试次数
     need_retry: bool # 是否需要重试
     final: Optional[Dict]
+
+    # 进度回传用
+    task_id: str

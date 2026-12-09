@@ -12,10 +12,10 @@ from dotenv import load_dotenv
 load_dotenv()
 from langchain.chat_models import init_chat_model
 from method.ContentExtractor import download_video, extract_ocr_text, extract_by_vlm_if_needed
-
+from method.Progress import report_state
 MAX_RETRIES = 2
 model = init_chat_model(
-    model="qwen3.8-flash",
+    model="qwen4-max",
     model_provider="openai",
     base_url=os.getenv("BASE_URL"),
     api_key=os.getenv("DASHSCOPE_API_KEY"),
@@ -30,6 +30,7 @@ def _should_run(state, target: str) -> bool:
 
 # 概括agent 用于生成视频核心内容的概括同时清洗脏数据
 async def summarizer_node(state: assistState) -> dict:
+    await report_state(state,60,"正在汇总核心内容")
     ocr_text = state.get("raw_ocr_text","") or ""
     vlm_desc = state.get("vlm_desc","") or ""
     merged = (ocr_text + "\n" + vlm_desc).strip()
@@ -60,6 +61,7 @@ async def summarizer_node(state: assistState) -> dict:
 
 #总控agent
 async def orchestrator_node(state: assistState) -> dict:
+    await report_state(state,66,"正在分析关键词,风格,受众")
     prompt = f"""根据以下视频核心内容，提取创作要素:
 {state["video_core_text"]}
 
@@ -90,6 +92,7 @@ async def orchestrator_node(state: assistState) -> dict:
 
 #标题agent
 async def title_agent_node(state: assistState) -> dict:
+    await report_state(state, 74, "正在生成候选标题与文案")
     if not _should_run(state, "title"):
         return {}  # 不调用 LLM，保留上一轮的 title_draft
     #强制注入关键词
@@ -123,6 +126,7 @@ async def title_agent_node(state: assistState) -> dict:
 
 #描述agent
 async def description_agent_node(state: assistState) -> dict:
+    await report_state(state,74,"正在生成候选标题与文案")
     if not _should_run(state, "description"):
         return {}  # 不调用 LLM，保留上一轮的 description_draft 和 tags
     keywords_str = ",".join(state["keywords"])
@@ -158,6 +162,7 @@ async def description_agent_node(state: assistState) -> dict:
 
 #规则引擎agent
 async def rule_engine_node(state: assistState) -> dict:
+    await report_state(state,86,"正在进行合规校验")
     content = " ".join(state.get("title_draft",[]))
     content += " " + state.get("description_draft","")
     content += " "+" ".join(state.get("tags", []))
@@ -185,6 +190,7 @@ async def rule_engine_node(state: assistState) -> dict:
 
 #评审agent
 async def reviewer_node(state: assistState) -> dict:
+    await report_state(state,88,"正在评审打分")
     prompt = f"""你的一名内容评审专家,请对以下内容打分(1-10):
 标题: {state.get("title_draft","")}
 描述： {state.get("description_draft","")}
@@ -225,35 +231,55 @@ async def reviewer_node(state: assistState) -> dict:
         "need_retry": not passed,
     }
 
+
 # 预处理节点
 async def preprocess_node(state: assistState) -> dict:
     video_url = state.get("video_url","")
+
+    # 抽帧进度回调写在节点内部：闭包能直接拿到 state，别再放模块顶层
+    async def _frame(n, total):
+        """
+        抽帧 OCR 是这一段里最重的活，占 20~52 这 32 个百分点
+        :param n: 当前帧序号
+        :param total: 总帧数
+        :return: 当前进度百分比(调java接口)
+        """
+        p = 20 + int(32 * n / max(total, 1))  # 计算当前进度百分比
+        await report_state(state, min(p, 52), f"正在抽帧与识别画面文字 {n}/{total} 帧")  # 汇报进度
+
     if not video_url:
         return {"raw_ocr_text": "",
                 "vlm_desc": ""}
     workdir = tempfile.mkdtemp(prefix="assist_pre_")
     try:
+        await report_state(state,8,"正在下载视频") # 汇报进度
         # 下载oss视频
         local_path = await download_video(video_url,workdir)
         # 提取ocr文字
-        ocr_text = await extract_ocr_text(local_path,workdir)
+        await report_state(state,20,"正在抽帧与识别画面文字")
+        ocr_text = await extract_ocr_text(local_path,workdir,on_frame=_frame)
         # 文本少使用VLM补充
+        await report_state(state,55,"画面文字较少,正在理解画面")
         vlm_desc = await extract_by_vlm_if_needed(local_path,workdir,ocr_text)
         return {
             "raw_ocr_text": ocr_text,
             "vlm_desc": vlm_desc
         }
     except Exception as e:
-        print("[preprocess_node] error:", e)
+        # 进挖坑表：这里以前只 print，异常被吞掉后流程照常“成功”，只是标题质量崩
+        import traceback
+        print("[preprocess_node] error:", repr(e))
+        traceback.print_exc()
         return {"raw_ocr_text": "",
                 "vlm_desc": ""}
     finally:
         pass
         # 但要是万一调试想留着看帧也行。先按生产思路清理
-        shutil.rmtree(workdir)
+        # shutil.rmtree(workdir)
 
 #最终输出节点
 async def finalize_node(state:assistState) -> dict:
+    await report_state(state,92,"正在整理输出")
     titles = state.get("title_draft", [])
     max_retries = state.get("max_retries", MAX_RETRIES)
     retry_count = state.get("retry_count",0)
@@ -280,6 +306,7 @@ async def finalize_node(state:assistState) -> dict:
 
 # 重试分发节点
 async def dispatcher_node(state: assistState) -> dict:
+    await report_state(state,70,"正在分发创作任务")
     # 只有失败节点把 need_retry 置 True 时才增加重试次数
     if state.get("need_retry"):
         return {
@@ -290,6 +317,7 @@ async def dispatcher_node(state: assistState) -> dict:
 
 # 空节点 作用是整合各个节点的输出
 async def join_node(state: assistState) -> dict:
+    await report_state(state,82,"正在合并结果")
     # 纯汇合节点，不修改状态；等 title 和 desc 都执行完
     return {}
 
@@ -388,8 +416,8 @@ workflow.add_edge("join", "rule_engine")
 workflow.add_conditional_edges("rule_engine",
                                route_after_rule,
                       {"review": "reviewer",
-                                "retry": "dispatcher",
-                                "finalize": "finalize"}
+                                "": "dispatcher",
+                                "finretryalize": "finalize"}
                                )
 #6. 评审->路由
 workflow.add_conditional_edges("reviewer",

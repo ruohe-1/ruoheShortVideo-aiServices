@@ -6,23 +6,23 @@ import httpx
 import uuid
 import asyncio
 from langfuse import observe
-from typing import List, Dict
+
 from method import ExtractFrames
 # 禁用 oneDNN/MKLDNN，避免部分 CPU 上的 fused_conv2d 报错
-from rapidocr_onnxruntime import RapidOCR
+from method.QuickFilter import _get_ocr
 from method.VlmAudit import encode_image_base64_compressed,qwen_vl_client
 _ocr_engine = None
 # OCR —— 使用 RapidOCR（ONNX Runtime，无 PaddlePaddle 依赖）
-def _get_ocr():
-    global _ocr_engine
-    if _ocr_engine is None:
-        try:
-            _ocr_engine = RapidOCR()
-            print("[QuickFilter] RapidOCR 初始化成功")
-        except Exception as e:
-            print("[WARN] RapidOCR初始化失败:", e)
-            _ocr_engine = None
-    return _ocr_engine
+# def _get_ocr():
+#     global _ocr_engine
+#     if _ocr_engine is None:
+#         try:
+#             _ocr_engine = RapidOCR()
+#             print("[QuickFilter] RapidOCR 初始化成功")
+#         except Exception as e:
+#             print("[WARN] RapidOCR初始化失败:", e)
+#             _ocr_engine = None
+#     return _ocr_engine
 
 async def download_video(url: str, dst_dir: str) -> str:
     """下载OSS视频到本地临时目录"""
@@ -44,27 +44,42 @@ async def download_video(url: str, dst_dir: str) -> str:
 
 # 提取视频文字
 @observe(name="extract_ocr_text")
-async def extract_ocr_text(video_path:str,workdir: str) -> str:
+async def extract_ocr_text(video_path:str,workdir: str,on_frame=None) -> str:
     """抽帧 + OCR 去重后拼接"""
     frame_dir = os.path.join(workdir, "frames_ocr") # 抽帧目录
     frames = await asyncio.to_thread(ExtractFrames.extract_frames, video_path, 6,frame_dir) # 抽帧
     ocr = _get_ocr() # 获取 OCR 引擎
     if not ocr or not frames:
         return ""
-    lines = []
-    for frames in frames:
-        try:
-            # OCR [[坐标, 文字, 置信度], ...]
-            res,_ = await asyncio.to_thread(ocr, frames) # OCR同步？
-            if not res: continue
-            for line in res:
-                if len(line) >= 3 and line[2] > 0.7: # 置信度过滤
-                    text = line[1].strip()
-                    if text:
-                        lines.append(text)
+    lines = [] # 保存文字
+    total = len(frames)
+    # for frames in frames:
+    #     try:
+    #         # OCR [[坐标, 文字, 置信度], ...]
+    #         res,_ = await asyncio.to_thread(ocr, frames) # OCR同步？
+    #         if not res: continue
+    #         for line in res:
+    #             if len(line) >= 3 and line[2] > 0.7: # 置信度过滤
+    #                 text = line[1].strip()
+    #                 if text:
+    #                     lines.append(text)
+    #     except Exception as e:
+    #         print("[extract_ocr_text] OCR识别失败 跳过该帧:", e)
+    #         continue
+    for idx,frame in enumerate(frames,1):
+        try:  #OCR [[坐标, 文字, 置信度], ...]
+            res,_ = await asyncio.to_thread(ocr,frame)
+            if res:
+                for line in res:
+                    if len(line) >= 3 and line[2] > 0.7:
+                        text = line[1].strip()
+                        if text:
+                            lines.append(text)
         except Exception as e:
             print("[extract_ocr_text] OCR识别失败 跳过该帧:", e)
-            continue
+        # 每帧回调一次
+        if on_frame:
+            await on_frame(idx,total)
     # 去重 保留顺序 去掉完全一样的行 (同一个字幕可能出现在连续好几帧，拼起来会特别冗长还影响后面总结 agent 的压缩效果)
     seen = set()
     uniq = []

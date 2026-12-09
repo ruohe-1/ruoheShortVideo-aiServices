@@ -133,6 +133,14 @@ async def save(user_id: int,question: str,profile: str,answer: str,
         return
     if not answer or len(answer) < 40: # 太短的回答通常是"没查到"之类的兜底话术，缓存它没意义
         return
+    PERSONAL_TOOLS = {"get_my_stats"}
+    for ev in (tool_event or []):
+        if ev.get("type") == "tool_end" and (ev.get("data") or {}).get("name") in PERSONAL_TOOLS:
+            return
+    # 含时效性表述的答案不该缓存
+    TIME_WORDS = ("今天","最新","刚刚","现在","本周","本月","近期")
+    if any(w in answer for w in TIME_WORDS):
+        return
     try:
         _ensure_collection()
         vec = await embed_query(question)
@@ -155,6 +163,23 @@ async def save(user_id: int,question: str,profile: str,answer: str,
         )
     except Exception as e:
         print(f"[cache] 写入失败: {e}")
+
+async def invalidate(user_id: int,question: str) -> bool:
+    """
+    点踩时删除这条缓存 point id 由 user_id+问题算出来，不用查向量
+    :param user_id: 用户id
+    :param question: 问题
+    :return:
+    """
+    try:
+        _client().delete(
+            COLLECTION,
+            points_selector=models.PointIdsList(points=[_point_id(user_id,question)])
+        )
+        return True
+    except Exception as e:
+        print(f"[cache] 失效失败: {e}")
+        return False
 
 def stats() -> dict:
     """

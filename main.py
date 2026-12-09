@@ -1,5 +1,10 @@
 import hmac
 import os
+from contextlib import asynccontextmanager
+import threading
+from dotenv import load_dotenv
+load_dotenv()
+os.environ["HF_ENDPOINT"] = "https://hf-mirror.com"
 from agents import Ruohe_agents
 from schemes.AuditRequest import auditRequest
 from schemes.AuditResult import auditResult
@@ -15,19 +20,19 @@ from schemes.AssistantChat import (assistantChatRequest,assistantChatResponse,
 from agents.AssistantAgent import assistantChat,assistantChatStream,summarizeWindow,buildProfile
 from fastapi import FastAPI,Request
 from fastapi.responses import StreamingResponse
-from dotenv import load_dotenv
+
 from fastapi import Depends,Header,HTTPException
-from rag import knowledge_store
-from rag.embedding import embed_query
+from rag import knowledge_store, semantic_cache
+
 from rag.retrieval import search as retrieval
 from rag.semantic_cache import stats as cache_stats,clear as cache_clear
 from schemes.Knowledge import knowledgeUpsertRequest, knowledgeDeleteRequest
 
-load_dotenv()
+
 
 INTERNAL_TOKEN = os.getenv("INTERNAL_TOKEN", "")
 
-app = FastAPI()
+
 langfuse_handler = get_langfuse_handler()
 # 插件开发中，由于请求来自浏览器扩展环境，必须正确配置 CORS
 #无需配置 只被java端调用
@@ -38,6 +43,19 @@ langfuse_handler = get_langfuse_handler()
 #     allow_methods=["*"],
 #     allow_headers=["*"],
 # )
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # ========== startup：服务接收请求之前执行 ==========
+    print("warmup 启动预热")
+    from method.QuickFilter import _get_ocr,_load_nsfw_model
+    threading.Thread(target=_get_ocr, daemon=True).start()
+    threading.Thread(target=_load_nsfw_model, daemon=True).start()
+
+    yield   # 服务正常运行阶段
+    print("服务退出，释放资源")
+
+app = FastAPI(lifespan=lifespan)
 
 # 鉴权
 def verify_internal_token(
@@ -69,7 +87,8 @@ async def AiAssist(assist: assistRequest):
         "video_core_text": assist.video_core_text or "",
         "retry_count": 0,
         "max_retries": assist.max_retries,
-        "need_retry": False
+        "need_retry": False,
+        "task_id": assist.task_id or "",
     }
     result = await assist_graph.ainvoke(
         state,
@@ -205,6 +224,12 @@ async def knowledge_search(
     hits = await retrieval(q, top_k=max(1, min(topK, 20)), min_score=minScore)
     return {"ok": True,"hits": hits}
 
+
+# 点踩时清空那一条语义缓存
+@app.post("/internal/cache/invalidate")
+async def cache_invalidate(req: dict,_: None = Depends(verify_internal_token)):
+    ok = await semantic_cache.invalidate(int(req["userId"]),req["question"])
+    return {"ok": ok}
 # 语义缓存统计
 @app.get("/internal/cache/stats")
 async def internal_cache_stats(_: None = Depends(verify_internal_token)):

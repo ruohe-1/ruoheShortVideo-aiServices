@@ -9,8 +9,9 @@ from schemes.AuditResult import auditResult
 from method import ExtractFrames
 from transformers import AutoImageProcessor, AutoModelForImageClassification
 from PIL import Image
-
-
+import threading,traceback
+_ocr_lock = threading.Lock()
+_nsfw_tried = False # 只尝试一次，失败就永久跳过（别每帧重试）
 # 全局加载一次，不要每次调用都加载
 _nsfw_processor = None
 _nsfw_model = None
@@ -25,22 +26,30 @@ _sensitive_automaton = None
 采用 HuggingFace上的开源模型 "Falconsai/nsfw_image_detection"
 全局加载一次，不要每次调用都加载
 如果加载失败就把 _nsfw_available 置为 False 后面判断时就不会加载模型了
+12.7 已经改为并发加载模型 只试一次 失败就永久跳过 加上走本地目录
 """
 def _load_nsfw_model():
-    global _nsfw_processor, _nsfw_model, _nsfw_available
-    if _nsfw_model is not None:
+    global _nsfw_processor, _nsfw_model, _nsfw_available,_nsfw_tried
+    if _nsfw_model is not None or _nsfw_tried:
         return
+    _nsfw_tried = True # 先置位：并发/重试都不会再进来
     try:
-        model_name = "Falconsai/nsfw_image_detection"
-        print(f"[QuickFilter] 正在加载NSFW模型: {model_name}")
-        _nsfw_processor = AutoImageProcessor.from_pretrained(model_name)
+        #12.7 优先用 NSFW_MODEL_PATH（本地目录，最稳 得下载）；否则走 HF 缓存/仓库
+        local_dir = (os.getenv("NSFW_MODEL_PATH") or "").strip()
+        model_name = local_dir or "Falconsai/nsfw_image_detection"
+        #12.7 HF_HUB_OFFLINE=1 时只读本地缓存，不再发起网络请求（权重已下好就建议开着）
+        local_only = (os.getenv("HF_HUB_OFFLINE","0") == "1") or bool(local_dir)
+        kwargs = {"local_files_only": local_only}
+        print(f"[QuickFilter] 正在加载NSFW模型: {model_name} (local_only={local_only})")
+        _nsfw_processor = AutoImageProcessor.from_pretrained(model_name, **kwargs)
         try:
             _nsfw_model = AutoModelForImageClassification.from_pretrained(
                 model_name,
-                use_safetensors=True
+                use_safetensors=True,
+                **kwargs
             )
         except Exception:
-            _nsfw_model = AutoModelForImageClassification.from_pretrained(model_name)
+            _nsfw_model = AutoModelForImageClassification.from_pretrained(model_name, **kwargs)
         _nsfw_model.eval()
         _nsfw_available = True
         print("[QuickFilter] NSFW模型加载成功，已启用图像涉黄检测")
@@ -49,6 +58,8 @@ def _load_nsfw_model():
         _nsfw_processor = None
         _nsfw_model = None
         _nsfw_available = False
+        print("[WARN] NSFW模型加载失败，已跳过图像涉黄检测：")
+        traceback.print_exc()
 
 # 涉黄检测
 """
@@ -82,13 +93,17 @@ async def nsfw_classifier(image_path: str) -> float:
 # OCR —— 使用 RapidOCR（ONNX Runtime，无 PaddlePaddle 依赖）
 def _get_ocr():
     global _ocr_engine
-    if _ocr_engine is None:
-        try:
-            _ocr_engine = RapidOCR()
-            print("[QuickFilter] RapidOCR 初始化成功")
-        except Exception as e:
-            print("[WARN] RapidOCR初始化失败:", e)
-            _ocr_engine = None
+    if _ocr_engine is not None:
+        return _ocr_engine
+    with _ocr_lock:
+        if _ocr_engine is None:
+            try:
+                _ocr_engine = RapidOCR()
+                print("[QuickFilter] RapidOCR 初始化成功")
+            except Exception as e:
+                print("[WARN] RapidOCR初始化失败:", e)
+                _ocr_engine = None
+                traceback.print_exc()
     return _ocr_engine
 
 
@@ -153,7 +168,7 @@ async def quick_filter(video_path: str, duration: int) -> auditResult:
 
         for idx, frame in enumerate(frames):
             # 图像涉黄检测（模型不可用时自动跳过）
-            if _nsfw_available:
+            if _nsfw_available: #12.7 这边去掉路由守卫 不可用的时候返回0.0?
                 nsfw_score = await nsfw_classifier(frame)
                 if nsfw_score > 0.85:
                     return auditResult(

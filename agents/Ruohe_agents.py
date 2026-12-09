@@ -1,7 +1,9 @@
 #import json
 import os
 
-
+from method.ImageAudit import image_audit
+import shutil,tempfile
+from method.ContentExtractor import download_video
 from dotenv import load_dotenv
 from langchain.chat_models import init_chat_model
 from langchain.agents import create_agent
@@ -15,7 +17,7 @@ from method.VlmAudit import vlm_audit
 load_dotenv()
 #1. 初始化模型
 model = init_chat_model(
-    model="qwen3.8-flash",
+    model="qwen4-max",
     model_provider="openai",
     base_url=os.getenv("BASE_URL"),
     api_key=os.getenv("DASHSCOPE_API_KEY"),
@@ -73,17 +75,33 @@ chat_agent_ruo = create_agent(
 #         )
 async def chat(audit: auditRequest) -> auditResult:
     try:
+        # 图文： 按图片审核（不抽帧）
+        if audit.images:
+            return  await image_audit(audit.images, audit.title, audit.description or "")
+        # 视频： 这边先做下到本地，quick_filter 与 vlm_audit 复用同一个文件
+        # 原来是各自拿着 OSS URL 让 ffmpeg 做网络跳读，7 分钟的视频要跳两遍，既是超时的主因，也白白多花一倍带宽
         # 1. 快速过滤（抽5帧：NSFW + OCR敏感词）
-        qf = await quick_filter(audit.video_url , audit.duration or 0)
-        if qf.verdict == "block":
-            return auditResult(verdict=qf.verdict, category=qf.category,
-                               reason=qf.reason, raw_content=str(qf.raw_content))
+        # qf = await quick_filter(audit.video_url , audit.duration or 0)
+        # if qf.verdict == "block":
+        #     return auditResult(verdict=qf.verdict, category=qf.category,
+        #                        reason=qf.reason, raw_content=str(qf.raw_content))
+        #
+        # # 2. VLM 精细审核（抽5帧）
+        # vr = await vlm_audit(audit.video_url, audit.title,
+        #                      audit.description or "", audit.duration or 0)
+        workdir = tempfile.mkdtemp(prefix="audit_")
+        try:
+            local = await download_video(audit.video_url,workdir)
+            qf = await quick_filter(local, audit.duration or 0)
+            if qf.verdict == "block":
+                return auditResult(verdict=qf.verdict, category=qf.category,
+                                   reason=qf.reason, raw_content=str(qf.raw_content))
 
-        # 2. VLM 精细审核（抽5帧）
-        vr = await vlm_audit(audit.video_url, audit.title,
-                             audit.description or "", audit.duration or 0)
-        return auditResult(verdict=vr.verdict, category=vr.category,
-                           reason=vr.reason, raw_content=str(vr.raw_content))
+            vr = await vlm_audit(local,audit.title, audit.description or "", audit.duration or 0)
+            return auditResult(verdict=vr.verdict, category=vr.category,
+                               reason=vr.reason, raw_content=str(vr.raw_content))
+        finally:
+            shutil.rmtree(workdir)
     except Exception as e:
         print(e)
         return auditResult(verdict="review", category="其他", reason=f"审核异常:{e}")
