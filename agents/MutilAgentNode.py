@@ -141,8 +141,10 @@ async def description_agent_node(state: assistState) -> dict:
 1. 描述字数：25-100个字。
 2. 结构: 前一两句抓人眼球，中间带出核心亮点。
 3. 标签：生成3-5个标签(不带#号)，需覆盖关键词。
-4. 绝对禁止：禁止包含敏感词，如暴力、色情、政治等。少使用夸大/诱导的词汇。
-5. 格式要求：严格要求返回json格式: {{"description": "描述内容","tags": ["标签1","标签2","标签3",...]}}
+4. 字符串内部如果需要引用，请使用中文书名号《》或中文引号「」，禁止使用英文双引号（"）。
+   如需强调某词，写成：一句「通共」的指控。
+5. 绝对禁止：禁止包含敏感词，如暴力、色情、政治等。少使用夸大/诱导的词汇。
+6. 格式要求：严格要求返回json格式: {{"description": "描述内容","tags": ["标签1","标签2","标签3",...]}}
 """
     # result = await model.ainvoke({
     #     "messages": [
@@ -416,8 +418,8 @@ workflow.add_edge("join", "rule_engine")
 workflow.add_conditional_edges("rule_engine",
                                route_after_rule,
                       {"review": "reviewer",
-                                "": "dispatcher",
-                                "finretryalize": "finalize"}
+                                "retry": "dispatcher",
+                                "finalize": "finalize"}
                                )
 #6. 评审->路由
 workflow.add_conditional_edges("reviewer",

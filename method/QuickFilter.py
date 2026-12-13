@@ -41,8 +41,8 @@ def _load_nsfw_model():
         local_only = (os.getenv("HF_HUB_OFFLINE","0") == "1") or bool(local_dir)
         kwargs = {"local_files_only": local_only}
         print(f"[QuickFilter] 正在加载NSFW模型: {model_name} (local_only={local_only})")
-        _nsfw_processor = AutoImageProcessor.from_pretrained(model_name, **kwargs)
-        try:
+        _nsfw_processor = AutoImageProcessor.from_pretrained(model_name,use_fast=False,**kwargs)
+        try:        
             _nsfw_model = AutoModelForImageClassification.from_pretrained(
                 model_name,
                 use_safetensors=True,
