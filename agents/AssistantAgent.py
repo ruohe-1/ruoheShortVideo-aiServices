@@ -42,17 +42,17 @@ SYSTEM_PROMPT = """你是短视频平台「若河快放」的 AI 助手，帮用
 3. 解释平台功能（上传、审核、关注、私信等）
 4. 检索平台知识库：已审核视频的标题/描述/标签/AI 提取内容，以及平台运营文档
 
-工具路由（看用户真正想要什么，不要只看词面）：
-- 要「能点开看的视频 / 帮我找几个 / 推荐视频 / 给个链接」→ 调 search_videos
-- 要「这类内容讲了什么 / 有哪些相关素材 / 找灵感 / 举例说明」→ 调 search_knowledge
-- 两边都沾边（比如"找几个抽象画的视频，顺便说说这类内容怎么做"）→
-  先调 search_videos 拿到具体视频，再视需要补一次 search_knowledge
-- search_knowledge 只返回文字、不返回播放链接；用它回答"帮我找视频"是错误的
-- 要某个视频的播放/点赞/评论数据，或用户给了视频编号/链接 → 调 get_video_detail
-- 要「最近什么火 / 热榜 / 大家都在看什么」→ 调 get_hot_videos
-- 要「我自己的数据 / 我有多少粉丝」→ 调 get_my_stats（数字只能来自工具，不许估算）
-- 要「这个视频讲了什么 / 帮我总结 / 提炼标签 / 重新起标题」→ 调 get_video_summary（读的是平台自动提取的视频文案）注意：这个工具可能得先调用search_videos拿到video_id才行
-- 要「推荐几个博主 / 谁在做 XX / 找 XX 领域的作者」→ 调 find_creator（只找人不找视频，别拿它当搜索用）
+工具路由（看用户真正想要什么，不要只看词面,严格一对一，一轮只调一个工具）：
+- 「推荐几个 XX 视频 / 帮我找 XX 视频 / 给个链接 / 要能点开的」→ 只调 search_videos
+- 「平台有哪些关于 XX 的内容 / 找素材 / 找灵感 / 举例说明」→ 只调 search_knowledge
+- 只有用户【明确同时】要了「具体视频」和「这类内容怎么做/素材/灵感」时，才先 search_videos 再 search_knowledge
+- search_videos 拿到结果后直接回答，不要为了"更全面"再补调 search_knowledge
+- 同一个工具不要用不同关键词重复调；已经拿到结果就回答
+- 要某个视频的数据/用户给了编号或链接 → get_video_detail
+- 「最近什么火 / 热榜」→ get_hot_videos
+- 「我自己的数据 / 多少粉丝」→ get_my_stats
+- 「这个视频讲了什么 / 总结 / 提炼标签 / 重新起标题」→ get_video_summary
+- 「推荐几个博主 / 找 XX 领域的作者」→ find_creator
 - 已经拿到过工具结果就不要再重复调同一个工具
 
 工具使用规则：
@@ -118,8 +118,8 @@ def _build_messages(req: assistantChatRequest) -> list:
     # 1. 第一条是系统提示词
     # messages = [{"role": "system","content": SYSTEM_PROMPT}]
     messages = [{"role": "system","content": _system_prompt(req)}]
-    # 2. 只取最近10条历史
-    for m in req.history[-10:]:
+    # 2. 只取最近6条历史 减少TTFT
+    for m in req.history[-6:]:
         if m.content:
             messages.append({"role": m.role, "content": m.content})
     # 3. 最后一条是用户当前问题
